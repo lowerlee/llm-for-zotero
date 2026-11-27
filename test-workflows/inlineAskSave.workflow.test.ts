@@ -264,7 +264,7 @@ describe("workflow: Inline Ask saves a selection as an annotation", function () 
       assert.equal(view.commentContentEditable, "true", message);
       assert.equal(
         view.comment.trim(),
-        "Drift is slow.\n\n• first point",
+        "Drift is **slow**.\n\n- first point",
         message,
       );
       assert.isFalse(view.colorsShown, message);

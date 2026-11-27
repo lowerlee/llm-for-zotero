@@ -2,12 +2,16 @@
  * The model request behind an Inline Ask card: a short system message, the
  * paper and the selection as context, and the card's earlier turns as
  * history, streamed through the direct chat path (with its empty-output
- * recovery). One provider request scope serves every turn of one card; the
+ * recovery), or, for a Claude Code target, one tool-free completion through
+ * the Claude bridge (no streaming; the card's history rides in the prompt).
+ * One provider request scope serves every turn of one card; the
  * model is read for each turn, so a follow-up uses the model the user picked
  * in the card since the last answer.
  * No usage is recorded and nothing is saved.
  */
+import { createClaudeBridgeCompletion } from "../../../claudeCode/structuredCompletion";
 import type { ReasoningConfig } from "../../../shared/llm";
+import type { ReaderCompletion } from "../../../shared/readerCompletion";
 import type { PaperContextRef } from "../../../shared/types";
 import type { callLLMStream, ChatParams } from "../../../utils/llmClient";
 import {
@@ -19,17 +23,24 @@ import {
   resolveEmptyModelOutcomeMessage,
 } from "../directChatCompletion";
 import type { InlineAskModelTarget } from "./inlineAskModel";
-import type { InlineAskTurnRunner } from "./inlineAskSession";
+import type {
+  InlineAskHistoryMessage,
+  InlineAskTurnRunner,
+} from "./inlineAskSession";
 
 export const INLINE_ASK_SYSTEM_MESSAGE = [
   "Inline Ask: the user selected a passage in a paper they are reading and asks a quick question about it.",
   "Answer briefly and directly about the selected passage; use the surrounding paper text only to explain it.",
   "Reply in the language of the user's question.",
   "Do not add citation markers, quote tokens, or source lists.",
+  "Write the answer in Markdown: short paragraphs, - bullets, **bold** for key terms, and $...$ for math.",
+  "Do not use headings, tables, or ==highlights==.",
 ].join(" ");
 
 /** How long the card waits for the selection's surrounding text. */
 export const INLINE_ASK_CONTEXT_TIMEOUT_MS = 2000;
+/** How long a Claude bridge answer may take before the card gives up. */
+export const INLINE_ASK_BRIDGE_TIMEOUT_MS = 60_000;
 /** The most page text a card sends when it falls back to the cached page. */
 export const INLINE_ASK_PAGE_TEXT_MAX_CHARS = 6000;
 
@@ -93,6 +104,25 @@ export async function resolveInlineAskSurroundingText(input: {
   }
 }
 
+/** The bridge takes one prompt, so context and earlier turns are folded in. */
+export function buildInlineAskBridgePrompt(input: {
+  context: string;
+  history: readonly InlineAskHistoryMessage[];
+  prompt: string;
+}): string {
+  const sections: string[] = [];
+  if (input.context.trim()) sections.push(input.context.trim());
+  if (input.history.length) {
+    const lines = input.history.map(
+      (message) =>
+        `${message.role === "user" ? "User" : "Assistant"}: ${message.content}`,
+    );
+    sections.push(`Conversation so far:\n${lines.join("\n\n")}`);
+  }
+  sections.push(`User: ${input.prompt}`);
+  return sections.join("\n\n");
+}
+
 export type InlineAskTurnModel = {
   target: InlineAskModelTarget;
   reasoning?: ReasoningConfig;
@@ -106,6 +136,8 @@ export function createInlineAskTurnRunner(input: {
   noModelMessage?: string;
   /** Test seam: the streaming call. */
   call?: typeof callLLMStream;
+  /** Test seam: the Claude bridge completion. */
+  completeWithBridge?: ReaderCompletion;
 }): InlineAskTurnRunner {
   const requestScope: ProviderRequestScope = createProviderRequestScope();
   let context: Promise<string> | null = null;
@@ -114,6 +146,24 @@ export function createInlineAskTurnRunner(input: {
     if (!model) return { text: "", errorMessage: input.noModelMessage || "" };
     const { target } = model;
     context ||= input.getContext().catch(() => "");
+    if (target.source === "claude_bridge") {
+      const complete =
+        input.completeWithBridge ?? createClaudeBridgeCompletion();
+      const result = await complete(
+        buildInlineAskBridgePrompt({
+          context: (await context) || "",
+          history,
+          prompt,
+        }),
+        {
+          model: target.model,
+          signal,
+          timeoutMs: INLINE_ASK_BRIDGE_TIMEOUT_MS,
+          systemMessages: [INLINE_ASK_SYSTEM_MESSAGE],
+        },
+      );
+      return { text: result.text };
+    }
     const request: ChatParams = {
       prompt,
       context: (await context) || undefined,

@@ -2,8 +2,10 @@
  * Which model Inline Ask uses (plan items 5 and D).
  *
  * - API runtime: the sidebar's selected model entry.
- * - Claude Code, or a WebChat entry: these run only in the sidebar, so the
- *   first API model entry.
+ * - Claude Code: the Claude bridge's tool-free completion with the sidebar's
+ *   Claude model; without a concrete model, the first API model entry.
+ * - A WebChat entry: this runs only in the sidebar, so the first API model
+ *   entry.
  * - Codex app-server: Codex Direct (`codex_auth`) with the same runtime
  *   model; without a Codex Direct provider or a concrete, listed runtime
  *   model, the first API model entry.
@@ -35,6 +37,10 @@ export type InlineAskModelRuleInput = {
   sidebarEntry: RuntimeModelEntry | null;
   /** Every configured model entry, in settings order. */
   entries: RuntimeModelEntry[];
+  claudeCode: {
+    /** The Claude model the sidebar selected ("auto" or empty: not concrete). */
+    runtimeModel: string;
+  };
   codexDirect: {
     /** A Codex Direct provider group with at least one model exists. */
     configured: boolean;
@@ -47,7 +53,7 @@ export type InlineAskModelRuleInput = {
   chosenEntryId?: string;
 };
 
-export type InlineAskModelTarget = {
+export type InlineAskDirectModelTarget = {
   source: "inline_choice" | "sidebar" | "first_api" | "codex_runtime";
   entryId?: string;
   model: string;
@@ -59,6 +65,18 @@ export type InlineAskModelTarget = {
   displayLabel: string;
   advanced?: AdvancedModelParams;
 };
+
+/** Runs through the Claude Code bridge, on the user's Claude login. */
+export type InlineAskClaudeBridgeModelTarget = {
+  source: "claude_bridge";
+  model: string;
+  providerLabel: string;
+  displayLabel: string;
+};
+
+export type InlineAskModelTarget =
+  | InlineAskDirectModelTarget
+  | InlineAskClaudeBridgeModelTarget;
 
 export function isInlineAskApiEntry(
   entry: RuntimeModelEntry | null | undefined,
@@ -72,15 +90,15 @@ export function isInlineAskApiEntry(
 
 function fromEntry(
   entry: RuntimeModelEntry,
-  source: InlineAskModelTarget["source"],
-): InlineAskModelTarget {
+  source: InlineAskDirectModelTarget["source"],
+): InlineAskDirectModelTarget {
   return {
     source,
     entryId: entry.entryId,
     model: entry.model,
     apiBase: entry.apiBase,
     apiKey: entry.apiKey,
-    authMode: entry.authMode as InlineAskModelTarget["authMode"],
+    authMode: entry.authMode as InlineAskDirectModelTarget["authMode"],
     providerProtocol: entry.providerProtocol,
     providerLabel: entry.providerLabel,
     displayLabel: entry.displayModelLabel || entry.model,
@@ -90,7 +108,7 @@ function fromEntry(
 
 function firstApiTarget(
   entries: RuntimeModelEntry[],
-): InlineAskModelTarget | null {
+): InlineAskDirectModelTarget | null {
   const first = entries.find((entry) => isInlineAskApiEntry(entry));
   return first ? fromEntry(first, "first_api") : null;
 }
@@ -100,10 +118,23 @@ function isConcreteRuntimeModel(model: string): boolean {
   return Boolean(normalized) && normalized !== "auto";
 }
 
+function claudeBridgeTarget(
+  runtimeModel: string,
+): InlineAskClaudeBridgeModelTarget | null {
+  const model = runtimeModel.trim();
+  if (!isConcreteRuntimeModel(model)) return null;
+  return {
+    source: "claude_bridge",
+    model,
+    providerLabel: "Claude Code",
+    displayLabel: model,
+  };
+}
+
 function codexRuntimeTarget(
   input: InlineAskModelRuleInput,
   runtimeModel: string,
-): InlineAskModelTarget | null {
+): InlineAskDirectModelTarget | null {
   const model = runtimeModel.trim();
   if (
     !input.codexDirect.configured ||
@@ -149,7 +180,10 @@ export function resolveInlineAskModelTarget(
           firstApiTarget(input.entries)
         );
       case "claude_code":
-        return firstApiTarget(input.entries);
+        return (
+          claudeBridgeTarget(input.claudeCode.runtimeModel) ||
+          firstApiTarget(input.entries)
+        );
       // Inline Ask cannot run on the Antigravity runtime; like Claude Code,
       // it falls back to the first API model.
       case "antigravity":

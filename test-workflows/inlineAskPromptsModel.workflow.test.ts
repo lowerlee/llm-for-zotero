@@ -41,6 +41,7 @@ const SAVED_PREF_KEYS = [
   "modelProviderGroupsMigrationVersion",
   "lastUsedModelEntryId",
   "conversationSystem",
+  "claudeCodeModel",
   "enableCodexAppServerMode",
   "enableClaudeCodeMode",
   "showPopupAddText",
@@ -62,7 +63,8 @@ const SELECTED_TEXT = "INLINE_ASK_PROMPTS_SELECTED_PASSAGE";
 const EXPLAIN_PROMPT =
   "Explain this passage in plain language, using the context of the paper.";
 const CLAUDE_CODE_NOTE =
-  "Claude Code runs only in the sidebar. Inline Ask uses an API model from this list.";
+  "Inline Ask uses Claude Code. Pick a model from this list to use it instead.";
+const CLAUDE_MODEL = "workflow-claude-model";
 
 function getWorkflowTestApi(): WorkflowTestApi {
   const api = (Zotero as any).LLMForZotero?.api?.workflowTest;
@@ -445,13 +447,27 @@ describe("workflow: Inline Ask prompts and model choice", function () {
     assert.equal(stream.model, MODEL_A);
   });
 
-  it("explains the list when the sidebar runs Claude Code", async function () {
+  it("uses Claude Code and lists the API models as an override when the sidebar runs Claude Code", async function () {
     Zotero.Prefs.set(PREF_PREFIX + "enableClaudeCodeMode", true, true);
     Zotero.Prefs.set(PREF_PREFIX + "conversationSystem", "claude_code", true);
+    Zotero.Prefs.set(PREF_PREFIX + "claudeCodeModel", CLAUDE_MODEL, true);
     const opened = await openCard();
-    assert.equal(opened.modelLabel, MODEL_A, "the first API model");
+    assert.equal(opened.modelLabel, CLAUDE_MODEL, "the Claude bridge model");
+    assert.notOk(
+      api.readReaderInlineAsk().effortLabel,
+      "the bridge has no effort levels",
+    );
     const menu = await api.openReaderInlineAskModelMenu("model");
     assert.equal(menu.note, CLAUDE_CODE_NOTE, JSON.stringify(menu));
     assert.lengthOf(menu.options, 2);
+  });
+
+  it("keeps an API model chosen in the card over Claude Code", async function () {
+    Zotero.Prefs.set(PREF_PREFIX + "enableClaudeCodeMode", true, true);
+    Zotero.Prefs.set(PREF_PREFIX + "conversationSystem", "claude_code", true);
+    Zotero.Prefs.set(PREF_PREFIX + "claudeCodeModel", CLAUDE_MODEL, true);
+    Zotero.Prefs.set(PREF_PREFIX + "inlineAskModelEntryId", ENTRY_B, true);
+    const opened = await openCard();
+    assert.equal(opened.modelLabel, MODEL_B, "the chosen API model");
   });
 });

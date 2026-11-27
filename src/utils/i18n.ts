@@ -1783,8 +1783,8 @@ const zhCN: Record<string, string> = {
   Edit: "编辑",
   Delete: "删除",
   "Prompt, sent with the selected text": "提示词，与选中文字一起发送",
-  "Claude Code runs only in the sidebar. Inline Ask uses an API model from this list.":
-    "Claude Code 只在侧边栏中运行。划词提问使用此列表中的 API 模型。",
+  "Inline Ask uses Claude Code. Pick a model from this list to use it instead.":
+    "划词提问使用 Claude Code。从此列表中选择模型可改用该模型。",
   "WebChat runs only in the sidebar. Inline Ask uses an API model from this list.":
     "WebChat 只在侧边栏中运行。划词提问使用此列表中的 API 模型。",
   "Antigravity runs only in the sidebar. Inline Ask uses an API model from this list.":

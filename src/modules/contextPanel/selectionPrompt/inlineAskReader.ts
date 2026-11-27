@@ -27,6 +27,7 @@ import {
   loadCodexDirectCatalog,
   reconcileCodexDirectReasoningChoice,
 } from "../../../codexAuth/modelCatalog";
+import { getClaudeRuntimeModelPref } from "../../../claudeCode/prefs";
 import { getCachedPageTextForAttachment } from "../../../services/pdf/livePdfSelectionLocator";
 import { getAbortController } from "../../../utils/apiHelpers";
 import { t } from "../../../utils/i18n";
@@ -55,6 +56,7 @@ import {
   resolveInlineAskModelTarget,
   type InlineAskEffortLevel,
   type InlineAskModelRuleInput,
+  type InlineAskDirectModelTarget,
   type InlineAskModelTarget,
 } from "./inlineAskModel";
 import {
@@ -128,6 +130,7 @@ function readRuleInput(): InlineAskModelRuleInput {
     conversationSystem: surfaceChoices.conversationSystem.get(READER_SURFACE),
     sidebarEntry: getSelectedModelEntryForSurface(READER_SURFACE),
     entries: getAvailableModelEntries(),
+    claudeCode: { runtimeModel: getClaudeRuntimeModelPref() },
     codexDirect: {
       configured: isCodexDirectConfigured(),
       runtimeModel: surfaceChoices.codexRuntimeModel.get(READER_SURFACE),
@@ -138,7 +141,7 @@ function readRuleInput(): InlineAskModelRuleInput {
   };
 }
 
-function reasoningProviderFor(target: InlineAskModelTarget) {
+function reasoningProviderFor(target: InlineAskDirectModelTarget) {
   return detectReasoningProvider(target.model, target.apiBase);
 }
 
@@ -146,6 +149,7 @@ function reasoningProviderFor(target: InlineAskModelTarget) {
 export function inlineAskEffortLevels(
   target: InlineAskModelTarget,
 ): InlineAskEffortLevel[] {
+  if (target.source === "claude_bridge") return [];
   if (target.authMode === "codex_auth") {
     return getCodexDirectReasoningChoices(target.model).map((choice) => ({
       value: choice.value,
@@ -174,6 +178,7 @@ function ruleEffort(
   target: InlineAskModelTarget,
   reasoningItemId: number,
 ): string {
+  if (target.source === "claude_bridge") return "";
   if (target.authMode === "codex_auth") {
     const stored =
       target.source === "codex_runtime"
@@ -204,6 +209,7 @@ function reasoningFor(
   target: InlineAskModelTarget,
   effort: string,
 ): ReasoningConfig | undefined {
+  if (target.source === "claude_bridge") return undefined;
   if (target.authMode === "codex_auth") {
     return buildCodexReasoningConfig(effort);
   }
@@ -212,6 +218,14 @@ function reasoningFor(
     provider: provider === "unsupported" ? "customized" : provider,
     level: effort,
   } as ReasoningConfig;
+}
+
+function directEntryId(
+  target: InlineAskModelTarget | undefined,
+): string | undefined {
+  return target && target.source !== "claude_bridge"
+    ? target.entryId
+    : undefined;
 }
 
 /** The model, effort and model line for a card opened (or picked) now. */
@@ -247,7 +261,7 @@ function inlineAskModelNoteText(
 ): string | null {
   if (note === "claude_code")
     return t(
-      "Claude Code runs only in the sidebar. Inline Ask uses an API model from this list.",
+      "Inline Ask uses Claude Code. Pick a model from this list to use it instead.",
     );
   if (note === "antigravity")
     return t(
@@ -279,7 +293,7 @@ export function createInlineAskModelPicker(
         note: inlineAskModelNoteText(inlineAskModelMenuNote(rule)),
         groups: buildInlineAskModelMenu(
           rule.entries,
-          state.choice?.target.entryId,
+          directEntryId(state.choice?.target),
         ),
       };
     },
@@ -610,7 +624,7 @@ export function openInlineAskCardForReader(params: {
             state.choice
               ? {
                   name: state.choice.target.model,
-                  entryId: state.choice.target.entryId,
+                  entryId: directEntryId(state.choice.target),
                   providerLabel: state.choice.target.providerLabel,
                 }
               : null,

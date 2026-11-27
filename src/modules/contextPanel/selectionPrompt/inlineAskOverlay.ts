@@ -23,7 +23,7 @@
  *
  * Save as annotation switches the card to an annotation card: the color
  * square (a click shows Zotero's eight colors), the page, the selected text
- * highlighted in that color, and the last answer as an editable plain-text
+ * highlighted in that color, and the last answer, as Markdown, as an editable
  * comment, with Cancel and Save. Escape, Back or Cancel return to the
  * answer; Mod+Enter saves. A failed save keeps the card and its payload, so
  * Save retries the same payload.
@@ -60,8 +60,8 @@ import { t } from "../../../utils/i18n";
 import { copyTextToClipboard } from "../clipboard";
 import { getSelectedTextWithinBubble } from "../textUtils";
 import {
-  inlineAskAnswerToPlainText,
   renderInlineAskAnswer,
+  stripInlineAskCitationTokens,
 } from "./inlineAskAnswerRender";
 import type { InlineAskModelMenuGroup } from "./inlineAskModel";
 import type {
@@ -2495,7 +2495,7 @@ export function openInlineAskOverlay(
     if (view === "save" || saveUnavailable() !== null) return false;
     const draft = frozen ?? {
       color: colors[0].hex,
-      comment: inlineAskAnswerToPlainText(lastAnswerText()),
+      comment: stripInlineAskCitationTokens(lastAnswerText()).trim(),
     };
     applyColor(draft.color);
     commentBox.setText(draft.comment);

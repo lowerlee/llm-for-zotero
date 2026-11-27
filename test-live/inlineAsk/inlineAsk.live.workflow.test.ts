@@ -228,17 +228,20 @@ describe("live: Inline Ask answered by Codex Direct", function () {
       conversationSystem: "upstream",
       sidebarEntry: entry,
       entries: [entry],
+      claudeCode: { runtimeModel: "" },
       codexDirect: {
         configured: true,
         runtimeModel: "",
         isModelAvailable: () => true,
       },
     });
-    assert.isOk(target, "Inline Ask resolves a model target");
-    assert.equal(target!.authMode, "codex_auth");
-    assert.equal(target!.providerProtocol, "codex_responses");
-    assert.equal(target!.apiBase, CODEX_DIRECT_RESPONSES_URL);
-    assert.equal(target!.model, model);
+    if (!target || target.source === "claude_bridge") {
+      throw new Error("Inline Ask resolves a direct model target");
+    }
+    assert.equal(target.authMode, "codex_auth");
+    assert.equal(target.providerProtocol, "codex_responses");
+    assert.equal(target.apiBase, CODEX_DIRECT_RESPONSES_URL);
+    assert.equal(target.model, model);
 
     const panel = await api.renderPanelForItem(fixture.parentItemId);
     const rowsBefore = await api.getConversationStoreRowTotals();
