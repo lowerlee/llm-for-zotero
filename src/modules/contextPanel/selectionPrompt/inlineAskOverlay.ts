@@ -200,6 +200,8 @@ export type InlineAskOverlayInput = {
   /** Popup row rect in viewport coordinates, measured at pointerdown. */
   anchor: ReaderOverlayAnchor;
   selectedText: string;
+  /** A boxed region: shown as a picture in place of the passage text. */
+  image?: { dataUrl: string; alt: string };
   /** "Ratzon et al., 2024": the passage's source; empty shows no label. */
   sourceLabel?: string;
   prompts: InlineAskQuickPrompt[];
@@ -600,7 +602,24 @@ export function openInlineAskOverlay(
     13.5,
   );
   quote.setAttribute("data-llm-inline-ask-quote", "true");
-  quote.textContent = input.selectedText;
+  let quoteImage: HTMLImageElement | null = null;
+  if (input.image) {
+    quoteImage = el("img", [
+      "display:block",
+      "max-width:100%",
+      "height:auto",
+      "margin-top:4px",
+      "border-radius:4px",
+      "object-fit:contain",
+      "object-position:left top",
+    ]) as HTMLImageElement;
+    quoteImage.src = input.image.dataUrl;
+    quoteImage.alt = input.image.alt;
+    quoteImage.setAttribute("data-llm-inline-ask-quote-image", "true");
+    quote.append(quoteImage);
+  } else {
+    quote.textContent = input.selectedText;
+  }
   quoteBody.append(quote);
   let quoteExpanded = false;
   let quoteHover = false;
@@ -609,6 +628,19 @@ export function openInlineAskOverlay(
       quoteHover || quoteExpanded ? quoteFg : palette.quoteRestFg;
   };
   const syncQuote = () => {
+    if (quoteImage) {
+      const answered = session.getState().turns.length > 0;
+      const collapsedHeight = answered ? "70px" : "120px";
+      quoteImage.style.setProperty(
+        "max-height",
+        quoteExpanded ? "340px" : collapsedHeight,
+      );
+      quoteSection.setAttribute(
+        "data-expanded",
+        quoteExpanded ? "true" : "false",
+      );
+      return;
+    }
     const lines = session.getState().turns.length > 0 ? 2 : 3;
     const css = quoteExpanded
       ? {
@@ -1763,6 +1795,8 @@ export function openInlineAskOverlay(
   colorSquare.setAttribute("title", saveSetup?.labels.color || "");
   colorSquare.setAttribute("aria-label", saveSetup?.labels.color || "");
   colorSquare.setAttribute("aria-expanded", "false");
+  // One color (a boxed region keeps its own) leaves nothing to choose.
+  if (colors.length < 2) colorSquare.style.display = "none";
   const pageText = scaleText(
     el("span", [`color:${labelFg}`, "line-height:1.2", "white-space:nowrap"]),
     11,
@@ -1821,7 +1855,7 @@ export function openInlineAskOverlay(
     "padding:0 1px",
   ]);
   mark.setAttribute("data-llm-inline-ask-mark", "true");
-  mark.textContent = input.selectedText;
+  mark.textContent = input.selectedText || input.image?.alt || "";
   markClamp.append(mark);
 
   const commentBox = createReaderOverlayEditor({

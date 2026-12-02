@@ -142,6 +142,59 @@ describe("http bridge server", () => {
     }
   });
 
+  it("advertises image support and hands the images to the runtime", async () => {
+    const seen: Array<string[] | undefined> = [];
+    const runtimeClient: ClaudeCodeRuntimeClient = {
+      async startTurn() {
+        return { runId: "fixture", events: providerEvents([]) };
+      },
+      async completeStructured(request) {
+        seen.push(request.images);
+        return { text: "ok" };
+      },
+    };
+    const server = await startHttpBridgeServer({
+      adapter: new Llm4ZoteroAgentBackendAdapter({
+        adapter: new ClaudeCodeRuntimeAdapter({
+          runtimeClient,
+          sessionMapper: new InMemorySessionMapper(),
+        }),
+      }),
+    });
+    const base = `http://${server.host}:${server.port}`;
+    const post = (body: Record<string, unknown>) =>
+      fetch(`${base}/structured-completion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const picture = "data:image/png;base64,AAAA";
+    try {
+      const health = (await (await fetch(`${base}/healthz`)).json()) as {
+        capabilities: string[];
+      };
+      expect(health.capabilities).toContain("structured_completion_images_v1");
+
+      expect((await post({ prompt: "Look", images: [picture] })).status).toBe(
+        200,
+      );
+      expect((await post({ prompt: "Text only" })).status).toBe(200);
+      expect(seen).toEqual([[picture], undefined]);
+
+      for (const images of [
+        "not a list",
+        ["https://example.invalid/a.png"],
+        [picture, 7],
+        Array(9).fill(picture),
+      ]) {
+        expect((await post({ prompt: "Look", images })).status).toBe(400);
+      }
+      expect(seen).toHaveLength(2);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("advertises local PDF path protocol support", async () => {
     const runtimeClient: ClaudeCodeRuntimeClient = {
       async startTurn() {

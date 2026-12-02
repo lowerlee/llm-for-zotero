@@ -25,6 +25,8 @@ export type ReaderCompletionOptions = {
   timeoutMs?: number;
   reasoning?: ReasoningConfig;
   systemMessages?: string[];
+  /** PNG/JPEG data URLs shown to the model; only the Claude bridge takes them. */
+  images?: string[];
   /** Honored only by adapters whose runtime accepts it. */
   maxTokens?: number;
   temperature?: number;

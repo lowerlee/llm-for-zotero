@@ -37,6 +37,15 @@ export const INLINE_ASK_SYSTEM_MESSAGE = [
   "Do not use headings, tables, or ==highlights==.",
 ].join(" ");
 
+export const INLINE_ASK_AREA_SYSTEM_MESSAGE = [
+  "Inline Ask: the user boxed a region of a paper they are reading (a figure, table, equation or part of a page); the attached image shows exactly that region.",
+  "Answer briefly and directly about what the image shows; use the paper's title only as background.",
+  "Reply in the language of the user's question.",
+  "Do not add citation markers, quote tokens, or source lists.",
+  "Write the answer in Markdown: short paragraphs, - bullets, **bold** for key terms, and $...$ for math.",
+  "Do not use headings, tables, or ==highlights==.",
+].join(" ");
+
 /** How long the card waits for the selection's surrounding text. */
 export const INLINE_ASK_CONTEXT_TIMEOUT_MS = 2000;
 /** How long a Claude bridge answer may take before the card gives up. */
@@ -69,6 +78,27 @@ export function buildInlineAskContext(input: {
       `Surrounding text from the paper:\n"""\n${input.surroundingText.trim()}\n"""`,
     );
   }
+  return sections.join("\n\n");
+}
+
+export function buildInlineAskAreaContext(input: {
+  paper: Pick<PaperContextRef, "title" | "firstCreator" | "year"> | null;
+  pageLabel?: string;
+}): string {
+  const sections: string[] = [];
+  const paper = input.paper;
+  if (paper?.title?.trim()) {
+    const byline = [paper.firstCreator?.trim(), paper.year?.trim()]
+      .filter(Boolean)
+      .join(", ");
+    sections.push(
+      `Paper: ${paper.title.trim()}${byline ? ` (${byline})` : ""}`,
+    );
+  }
+  const where = input.pageLabel?.trim()
+    ? ` on page ${input.pageLabel.trim()}`
+    : "";
+  sections.push(`The attached image shows the boxed region${where}.`);
   return sections.join("\n\n");
 }
 
@@ -132,6 +162,12 @@ export function createInlineAskTurnRunner(input: {
   /** The model and effort for the next turn; null when none can answer. */
   getModel: () => InlineAskTurnModel | null;
   getContext: () => Promise<string>;
+  /** Pictures the question is about (a boxed region); read once per card. */
+  getImages?: () => Promise<string[]>;
+  /** Replaces the passage system message (for a card about a picture). */
+  systemMessage?: string;
+  /** The card's answer when pictures need the Claude bridge and it is not used. */
+  imagesNeedBridgeMessage?: string;
   /** The card's answer when getModel gives null. */
   noModelMessage?: string;
   /** Test seam: the streaming call. */
@@ -141,14 +177,22 @@ export function createInlineAskTurnRunner(input: {
 }): InlineAskTurnRunner {
   const requestScope: ProviderRequestScope = createProviderRequestScope();
   let context: Promise<string> | null = null;
+  let images: Promise<string[]> | null = null;
+  const systemMessage = input.systemMessage ?? INLINE_ASK_SYSTEM_MESSAGE;
   return async ({ prompt, history, signal, onDelta }) => {
     const model = input.getModel();
     if (!model) return { text: "", errorMessage: input.noModelMessage || "" };
     const { target } = model;
+    if (input.getImages && target.source !== "claude_bridge") {
+      return { text: "", errorMessage: input.imagesNeedBridgeMessage || "" };
+    }
     context ||= input.getContext().catch(() => "");
     if (target.source === "claude_bridge") {
       const complete =
         input.completeWithBridge ?? createClaudeBridgeCompletion();
+      const pictures = input.getImages
+        ? await (images ||= input.getImages())
+        : [];
       const result = await complete(
         buildInlineAskBridgePrompt({
           context: (await context) || "",
@@ -159,7 +203,8 @@ export function createInlineAskTurnRunner(input: {
           model: target.model,
           signal,
           timeoutMs: INLINE_ASK_BRIDGE_TIMEOUT_MS,
-          systemMessages: [INLINE_ASK_SYSTEM_MESSAGE],
+          systemMessages: [systemMessage],
+          ...(pictures.length ? { images: pictures } : {}),
         },
       );
       return { text: result.text };
@@ -182,7 +227,7 @@ export function createInlineAskTurnRunner(input: {
       profileOverride: target.advanced?.profileOverride as
         | ChatParams["profileOverride"]
         | undefined,
-      systemMessages: [INLINE_ASK_SYSTEM_MESSAGE],
+      systemMessages: [systemMessage],
       requestScope,
     };
     const outcome = await callDirectChatTurnWithRecovery({

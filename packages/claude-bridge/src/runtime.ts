@@ -103,6 +103,8 @@ export interface RuntimePermissionModeCatalog {
 
 export type StructuredCompletionRequest = {
   prompt: string;
+  /** Base64 image data URLs shown to the model with the prompt (at most 8). */
+  images?: string[];
   model?: string;
   timeoutMs: number;
   signal?: AbortSignal;

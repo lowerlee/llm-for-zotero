@@ -7,6 +7,8 @@ import { claudeBridgeFetch } from "./bridgeProcess";
 import { getClaudeBridgeUrl } from "./prefs";
 
 export const STRUCTURED_COMPLETION_CAPABILITY = "structured_completion_v1";
+export const STRUCTURED_COMPLETION_IMAGES_CAPABILITY =
+  "structured_completion_images_v1";
 /** One reader call: a long paper batch can take minutes on a subscription. */
 export const CLAUDE_BRIDGE_COMPLETION_TIMEOUT_MS = 180_000;
 /** The bridge refuses a deadline above this. */
@@ -71,9 +73,9 @@ async function readErrorDetail(response: Response): Promise<string> {
  * The Claude Code bridge as a reader completion: one tool-free query on the
  * user's Claude login (`POST /structured-completion`).
  *
- * The bridge accepts a prompt, a model and a deadline only. System messages
- * are folded into the prompt; reasoning, temperature and maxTokens are not
- * sent. A failed call throws an Error whose message starts with the HTTP
+ * The bridge accepts a prompt, a model, a deadline and images only. System
+ * messages are folded into the prompt; reasoning, temperature and maxTokens
+ * are not sent. A failed call throws an Error whose message starts with the HTTP
  * status, so the reader's rate-limit backoff (429) recognizes it.
  */
 export function createClaudeBridgeCompletion(
@@ -87,6 +89,7 @@ export function createClaudeBridgeCompletion(
   const fetchImpl = params.fetchImpl ?? (claudeBridgeFetch as typeof fetch);
   const getBaseUrl = params.bridgeUrl ?? getClaudeBridgeUrl;
   let capabilityConfirmed = false;
+  let imagesSupported = false;
 
   return async (prompt, options) => {
     const model = (options.model || "").trim();
@@ -148,12 +151,26 @@ export function createClaudeBridgeCompletion(
           );
         }
         capabilityConfirmed = true;
+        imagesSupported = capabilities.includes(
+          STRUCTURED_COMPLETION_IMAGES_CAPABILITY,
+        );
+      }
+      const images = options.images ?? [];
+      if (images.length && !imagesSupported) {
+        throw new Error(
+          "The Claude Code bridge cannot attach images (structured_completion_images_v1 is missing). Restart Zotero so the bridge updates.",
+        );
       }
       const response = await fetchImpl(`${base}/structured-completion`, {
         method: "POST",
         signal: controller?.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: fullPrompt, model, timeoutMs }),
+        body: JSON.stringify({
+          prompt: fullPrompt,
+          model,
+          timeoutMs,
+          ...(images.length ? { images } : {}),
+        }),
       });
       if (!response.ok) {
         const detail = await readErrorDetail(response);

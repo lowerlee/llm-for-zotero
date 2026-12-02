@@ -19,6 +19,7 @@
 import { getAgentApi, initAgentSubsystem } from "../../../agent";
 import { ZOTERO_HIGHLIGHT_COLORS } from "../../../agent/services/pdfAnnotationGeometry";
 import type { ReasoningConfig } from "../../../shared/llm";
+import type { PaperContextRef } from "../../../shared/types";
 import { buildCodexReasoningConfig } from "../../../codex/catalogSelection";
 import {
   getCodexDirectCatalogModel,
@@ -70,15 +71,23 @@ import {
 } from "./inlineAskOverlay";
 import {
   createInlineAskPromptEditing,
+  getInlineAskAreaQuickPrompts,
   getInlineAskQuickPrompts,
 } from "./inlineAskPrompts";
+import {
+  saveInlineAskAreaComment,
+  type InlineAskAreaCommentResult,
+  type InlineAskAreaImage,
+} from "./inlineAskAreaImage";
 import {
   createInlineAskContinueInSidebar,
   type InlineAskPanelReach,
 } from "./inlineAskContinue";
 import {
+  buildInlineAskAreaContext,
   buildInlineAskContext,
   createInlineAskTurnRunner,
+  INLINE_ASK_AREA_SYSTEM_MESSAGE,
   INLINE_ASK_CONTEXT_TIMEOUT_MS,
   resolveInlineAskSurroundingText,
 } from "./inlineAskRequest";
@@ -543,6 +552,131 @@ function buildInlineAskSaveSetup(
   };
 }
 
+function inlineAskCardLabels() {
+  return {
+    placeholder: t("Ask about the selection"),
+    followUpPlaceholder: t("Ask a follow-up"),
+    hint: t("Enter to send · Shift+Enter for a new line · Esc to close"),
+    send: t("Send"),
+    reading: t("Reading the selection…"),
+    discard: t("Discard"),
+    continueInSidebar: t("Continue in sidebar"),
+    saveAsAnnotation: t("Save as annotation"),
+    reasoningEffort: t("Reasoning effort"),
+    more: t("More"),
+    textSize: t("Text size"),
+    resetTextSize: t("Reset to 100%"),
+    modelUnavailable: t("Inline Ask needs an API model."),
+  };
+}
+
+function areaCommentBlockReason(
+  reason: Extract<InlineAskAreaCommentResult, { ok: false }>["reason"],
+): string {
+  switch (reason) {
+    case "not_found":
+      return t("This box no longer exists.");
+    case "trashed":
+      return t("This box is in the trash.");
+    case "read_only":
+      return t("This library is read-only.");
+    case "unsaved":
+      return t("Zotero could not save the comment.");
+  }
+}
+
+/** Save for a boxed region: the answer becomes the box's own comment. */
+function buildInlineAskAreaSaveSetup(
+  image: InlineAskAreaImage,
+): InlineAskSaveSetup {
+  return {
+    colors: [{ hex: "#ffd400", label: "" }],
+    pageText: image.pageLabel
+      ? t("Page {label}").replace("{label}", image.pageLabel)
+      : "",
+    labels: {
+      color: "",
+      back: t("Back"),
+      cancel: t("Cancel"),
+      save: t("Save"),
+      addComment: t("Add comment"),
+    },
+    blockedReason: () => null,
+    save: async (payload): Promise<InlineAskSaveResult> => {
+      const result = await saveInlineAskAreaComment(
+        image.readerItemId,
+        image.annotationKey,
+        payload.comment,
+      );
+      return result.ok
+        ? { ok: true }
+        : { ok: false, error: areaCommentBlockReason(result.reason) };
+    },
+  };
+}
+
+/**
+ * The card for a boxed region (a Zotero image annotation). The picture goes to
+ * the model through the Claude bridge only; Save writes the answer into the
+ * box's comment, and Continue in sidebar is not offered.
+ */
+export function openInlineAskAreaCardForReader(params: {
+  doc: Document;
+  anchor: ReaderOverlayAnchor;
+  image: InlineAskAreaImage;
+  paper: PaperContextRef | null;
+  reasoningItemId: number;
+}): InlineAskOverlayHandle {
+  const { image } = params;
+  const state = {
+    choice: resolveInlineAskModelChoice(params.reasoningItemId),
+  };
+  const runTurn = createInlineAskTurnRunner({
+    getModel: () =>
+      state.choice
+        ? { target: state.choice.target, reasoning: state.choice.reasoning }
+        : null,
+    noModelMessage: t("Inline Ask needs an API model."),
+    imagesNeedBridgeMessage: t(
+      "Asking about an area needs Claude Code with a specific Claude model selected in the sidebar.",
+    ),
+    systemMessage: INLINE_ASK_AREA_SYSTEM_MESSAGE,
+    getContext: async () =>
+      buildInlineAskAreaContext({
+        paper: params.paper,
+        pageLabel: image.pageLabel,
+      }),
+    getImages: async () => [image.imageDataUrl],
+  });
+  return openInlineAskOverlay({
+    doc: params.doc,
+    anchor: params.anchor,
+    selectedText: "",
+    image: {
+      dataUrl: image.imageDataUrl,
+      alt: t("The boxed area of the paper"),
+    },
+    sourceLabel: readInlineAskSourceLabel(image.readerItemId),
+    prompts: getInlineAskAreaQuickPrompts(),
+    model: state.choice?.line ?? null,
+    modelPicker: createInlineAskModelPicker(params.reasoningItemId, state),
+    labels: {
+      ...inlineAskCardLabels(),
+      placeholder: t("Ask about this area"),
+      reading: t("Looking at the area…"),
+      saveAsAnnotation: t("Save answer as the box's comment"),
+    },
+    save: buildInlineAskAreaSaveSetup(image),
+    textSize: readInlineAskTextSize(),
+    onTextSizeChange: (size) => setNumberPref(INLINE_ASK_TEXT_SIZE_PREF, size),
+    runTurn,
+    createAbortController: () => {
+      const Controller = getAbortController();
+      return Controller ? new Controller() : null;
+    },
+  });
+}
+
 export function openInlineAskCardForReader(params: {
   doc: Document;
   anchor: ReaderOverlayAnchor;
@@ -598,21 +732,7 @@ export function openInlineAskCardForReader(params: {
         save: t("Save"),
       },
     },
-    labels: {
-      placeholder: t("Ask about the selection"),
-      followUpPlaceholder: t("Ask a follow-up"),
-      hint: t("Enter to send · Shift+Enter for a new line · Esc to close"),
-      send: t("Send"),
-      reading: t("Reading the selection…"),
-      discard: t("Discard"),
-      continueInSidebar: t("Continue in sidebar"),
-      saveAsAnnotation: t("Save as annotation"),
-      reasoningEffort: t("Reasoning effort"),
-      more: t("More"),
-      textSize: t("Text size"),
-      resetTextSize: t("Reset to 100%"),
-      modelUnavailable: t("Inline Ask needs an API model."),
-    },
+    labels: inlineAskCardLabels(),
     textSize: readInlineAskTextSize(),
     onTextSizeChange: (size) => setNumberPref(INLINE_ASK_TEXT_SIZE_PREF, size),
     runTurn,

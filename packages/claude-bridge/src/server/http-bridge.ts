@@ -14,6 +14,8 @@ import type {
   Llm4ZoteroSessionInvalidationRequest,
 } from "../bridge/llm4zotero-contract.js";
 
+const MAX_STRUCTURED_COMPLETION_IMAGES = 8;
+
 export interface HttpBridgeServerOptions {
   adapter: Llm4ZoteroAgentBackendAdapter;
   host?: string;
@@ -410,7 +412,7 @@ export async function startHttpBridgeServer(
             "model_catalog_v1",
             "permission_modes_v1",
             ...(options.adapter.supportsStructuredCompletion
-              ? ["structured_completion_v1"]
+              ? ["structured_completion_v1", "structured_completion_images_v1"]
               : []),
           ],
           ...(options.bridgeVersion
@@ -444,12 +446,28 @@ export async function startHttpBridgeServer(
           });
           return;
         }
+        if (
+          body.images !== undefined &&
+          (!Array.isArray(body.images) ||
+            body.images.length > MAX_STRUCTURED_COMPLETION_IMAGES ||
+            !body.images.every(
+              (image) =>
+                typeof image === "string" &&
+                /^data:image\/(png|jpe?g|gif|webp);base64,/i.test(image),
+            ))
+        ) {
+          sendJson(res, 400, {
+            error: `images must be at most ${MAX_STRUCTURED_COMPLETION_IMAGES} base64 image data URLs`,
+          });
+          return;
+        }
         const controller = new AbortController();
         const cancel = () => controller.abort();
         res.once("close", cancel);
         try {
           const result = await options.adapter.completeStructured({
             prompt: body.prompt,
+            ...(body.images ? { images: body.images as string[] } : {}),
             model: body.model as string | undefined,
             timeoutMs: Math.min(
               300000,

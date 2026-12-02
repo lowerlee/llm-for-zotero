@@ -208,6 +208,8 @@ function runScaffold({ cwd, files, port, prefix }) {
     cwd,
     stdio: ["inherit", "pipe", "pipe"],
     detached: posix,
+    // Node refuses to spawn a .cmd file without a shell on Windows.
+    shell: !posix,
     env: {
       ...process.env,
       NODE_ENV: "test",

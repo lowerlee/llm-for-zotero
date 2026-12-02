@@ -227,6 +227,35 @@ export function createInlineAskPromptId(): string {
   return `${CUSTOM_PROMPT_ID_PREFIX}-${Date.now().toString(36)}-${token}`;
 }
 
+/** English sources for a card about a boxed region; fixed, not editable. */
+export const DEFAULT_INLINE_ASK_AREA_PROMPTS: readonly InlineAskQuickPrompt[] =
+  [
+    {
+      id: "area-describe",
+      label: "Describe",
+      prompt: "Describe what this part of the paper shows.",
+    },
+    {
+      id: "area-explain",
+      label: "Explain",
+      prompt:
+        "Explain this figure, table or equation in plain language, using the context of the paper.",
+    },
+    {
+      id: "area-values",
+      label: "Read the values",
+      prompt: "Read out the key values, labels and units shown here.",
+    },
+  ];
+
+export function getInlineAskAreaQuickPrompts(
+  translate: (text: string) => string = t,
+): InlineAskQuickPrompt[] {
+  return DEFAULT_INLINE_ASK_AREA_PROMPTS.map((entry) =>
+    translatedDefault(entry, translate),
+  );
+}
+
 /** The prompts as the card shows them now. */
 export function getInlineAskQuickPrompts(): InlineAskQuickPrompt[] {
   return buildInlineAskQuickPrompts(readInlineAskPromptStore());

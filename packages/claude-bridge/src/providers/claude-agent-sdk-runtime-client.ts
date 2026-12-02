@@ -927,6 +927,37 @@ async function buildPromptInput(
     yield userEvent;
   })();
 }
+/** The prompt text alone, or one user message that also carries the images. */
+function buildStructuredCompletionPrompt(
+  request: import("../runtime.js").StructuredCompletionRequest,
+): string | AsyncIterable<SDKUserMessage> {
+  const images = (request.images ?? [])
+    .map((entry) => parseImageDataUrl(entry))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+    .slice(0, 8);
+  if (!images.length) return request.prompt;
+  const userEvent: SDKUserMessage = {
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: [
+        { type: "text", text: request.prompt },
+        ...images.map((entry) => ({
+          type: "image" as const,
+          source: {
+            type: "base64" as const,
+            media_type: entry.mediaType,
+            data: entry.data,
+          },
+        })),
+      ],
+    },
+  };
+  return (async function* () {
+    yield userEvent;
+  })();
+}
 function parseMetadata(
   metadata: RuntimeTurnRequest["metadata"],
   options: Pick<ClaudeAgentSdkRuntimeClientOptions, "blockedMetadataKeys">,
@@ -1537,7 +1568,7 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
           if (abortController.signal.aborted)
             throw new Error("Semantic completion cancelled");
           stream = query({
-            prompt: request.prompt,
+            prompt: buildStructuredCompletionPrompt(request),
             options: {
               model: request.model,
               tools: [],

@@ -122,7 +122,10 @@ import {
   type ReaderOverlayAnchor,
 } from "./selectionPrompt/readerOverlayShared";
 import { createInlineAskSparkIcon } from "./selectionPrompt/inlineAskOverlay";
-import { openInlineAskCardForReader } from "./selectionPrompt/inlineAskReader";
+import {
+  openInlineAskAreaCardForReader,
+  openInlineAskCardForReader,
+} from "./selectionPrompt/inlineAskReader";
 import type { InlineAskPanelReach } from "./selectionPrompt/inlineAskContinue";
 import { revealReaderChatPane } from "./dedicatedChatPane";
 import {
@@ -130,6 +133,10 @@ import {
   isInlineAskReader,
   type InlineAskPopupSnapshot,
 } from "./selectionPrompt/inlineAskSnapshot";
+import {
+  isAreaAnnotation,
+  readInlineAskAreaImage,
+} from "./selectionPrompt/inlineAskAreaImage";
 import { t } from "../../utils/i18n";
 import {
   resolveInitialPanelItemState,
@@ -1610,6 +1617,149 @@ function getReaderSelectionTrackingHandler(): ReaderTextSelectionPopupHandler {
   return readerSelectionTrackingHandler;
 }
 
+type AreaAskReader = {
+  itemID?: number;
+  type?: string;
+  _iframeWindow?: Window;
+  _internalReader?: { _lastView?: { _iframeWindow?: Window } };
+};
+
+type AreaAskContextMenuEvent = {
+  reader?: AreaAskReader;
+  params?: { ids?: string[]; x?: number; y?: number };
+  append: (options: { label: string; onCommand: () => void }) => void;
+};
+
+let areaAskContextMenuHandler:
+  | ((event: AreaAskContextMenuEvent) => void)
+  | null = null;
+
+function showAreaAskNotice(text: string) {
+  const popup = new Zotero.ProgressWindow({ closeOnClick: true });
+  popup.changeHeadline("Inline Ask");
+  popup.addDescription(text);
+  popup.show();
+  popup.startCloseTimer(6000);
+}
+
+/** The menu's point, given in screen pixels, in the reader document. */
+function areaAskAnchor(
+  doc: Document,
+  screenX: number | undefined,
+  screenY: number | undefined,
+): ReaderOverlayAnchor {
+  const view = doc.defaultView as
+    | (Window & { mozInnerScreenX?: number; mozInnerScreenY?: number })
+    | null;
+  const left =
+    typeof screenX === "number"
+      ? screenX - (view?.mozInnerScreenX ?? 0)
+      : (view?.innerWidth ?? 600) / 2;
+  const top =
+    typeof screenY === "number"
+      ? screenY - (view?.mozInnerScreenY ?? 0)
+      : (view?.innerHeight ?? 400) / 2;
+  return { left, top, right: left, bottom: top };
+}
+
+async function openAreaAsk(input: {
+  doc: Document;
+  readerItemId: number;
+  annotationKey: string;
+  screenX: number | undefined;
+  screenY: number | undefined;
+}) {
+  const result = await readInlineAskAreaImage(
+    input.readerItemId,
+    input.annotationKey,
+  );
+  if (!result.ok) {
+    showAreaAskNotice(`Could not read this box (${result.reason}).`);
+    return;
+  }
+  const item = Zotero.Items.get(input.readerItemId) || null;
+  openInlineAskAreaCardForReader({
+    doc: input.doc,
+    anchor: areaAskAnchor(input.doc, input.screenX, input.screenY),
+    image: result.image,
+    paper: resolveReaderPopupPaperContext(
+      item,
+      getActiveContextAttachmentFromTabs(),
+    ),
+    reasoningItemId:
+      Number((item as { parentItemID?: unknown } | null)?.parentItemID) ||
+      input.readerItemId,
+  });
+}
+
+function registerAreaAskContextMenu() {
+  if (areaAskContextMenuHandler) return;
+  const readerAPI = Zotero.Reader as unknown as {
+    registerEventListener: (
+      type: string,
+      handler: (event: AreaAskContextMenuEvent) => void,
+      pluginID?: string,
+    ) => void;
+  };
+  areaAskContextMenuHandler = (event) => {
+    const readerItemId = event.reader?.itemID;
+    const annotationIds = event.params?.ids || [];
+    if (
+      event.reader?.type !== "pdf" ||
+      typeof readerItemId !== "number" ||
+      annotationIds.length !== 1
+    )
+      return;
+    const annotationKey = annotationIds[0];
+    try {
+      if (!isAreaAnnotation(readerItemId, annotationKey)) return;
+    } catch (error) {
+      appLogger.warn("LLM: box annotation lookup failed", error);
+      return;
+    }
+    event.append({
+      label: t("Ask about this area"),
+      onCommand: () => {
+        // Menu events carry no document; the reader's own window has it.
+        const doc =
+          event.reader?._iframeWindow?.document ||
+          event.reader?._internalReader?._lastView?._iframeWindow?.document;
+        if (!doc) {
+          showAreaAskNotice("Could not find the reader window.");
+          return;
+        }
+        openAreaAsk({
+          doc,
+          readerItemId,
+          annotationKey,
+          screenX: event.params?.x,
+          screenY: event.params?.y,
+        }).catch((error) =>
+          appLogger.warn("LLM: Inline Ask for a box failed", error),
+        );
+      },
+    });
+  };
+  readerAPI.registerEventListener(
+    "createAnnotationContextMenu",
+    areaAskContextMenuHandler,
+    config.addonID,
+  );
+}
+
+function unregisterAreaAskContextMenu() {
+  if (!areaAskContextMenuHandler) return;
+  (
+    Zotero.Reader as unknown as {
+      unregisterEventListener: (type: string, handler: unknown) => void;
+    }
+  ).unregisterEventListener(
+    "createAnnotationContextMenu",
+    areaAskContextMenuHandler,
+  );
+  areaAskContextMenuHandler = null;
+}
+
 export function registerReaderSelectionTracking() {
   const readerAPI = Zotero.Reader as
     | ReaderSelectionTrackingReader<ReaderTextSelectionPopupHandler>
@@ -1617,6 +1767,7 @@ export function registerReaderSelectionTracking() {
   if (!readerAPI || typeof readerAPI.registerEventListener !== "function") {
     return;
   }
+  registerAreaAskContextMenu();
   if (
     readerSelectionTrackingLifecycle &&
     readerSelectionTrackingReaderAPI === readerAPI
@@ -1643,6 +1794,7 @@ export function registerReaderSelectionTracking() {
 }
 
 export function unregisterReaderSelectionTracking() {
+  unregisterAreaAskContextMenu();
   const readerAPI = Zotero.Reader as
     | ReaderSelectionTrackingReader<ReaderTextSelectionPopupHandler>
     | undefined;
